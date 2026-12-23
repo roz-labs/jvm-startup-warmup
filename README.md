@@ -8,6 +8,13 @@ Spring AOT.
 The numbers come from the scripts in this repository, which report only what they observed. The agent reads your project,
 explains and proposes. You decide what is tried.
 
+A real session on the sample application, from the first question to a measured result (1.5 minutes, no sound; waiting is
+sped up and some parts are left out):
+
+https://github.com/user-attachments/assets/078d3ed3-0c59-4c02-8579-d5f7ff06759e
+
+The video uses 1 start per measurement to stay short. Use 5 or more for a decision.
+
 ## Get it
 
 Clone it, with this folder name, into the place where your agent looks for skills:
