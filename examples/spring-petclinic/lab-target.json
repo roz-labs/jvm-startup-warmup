@@ -1,0 +1,20 @@
+{
+  "comment": "Spring PetClinic (https://github.com/spring-projects/spring-petclinic) as a team's own project would describe it. Copy this file into a petclinic checkout and run: python3 <jvm-startup-warmup>/scripts/lab.py run --target lab-target.json --mode plain,aot-trained",
+  "name": "spring-petclinic",
+  "build": {"cmd": ["{mvnw}", "-q", "package", "-DskipTests"], "output": "target/spring-petclinic-*.jar"},
+  "launch": {"jvm_opts": [], "args": [], "env": {}},
+  "port_arg": "--server.port={port}",
+  "ready": "/actuator/health",
+  "first_request": "/owners/1",
+  "requests": [
+    {"path": "/owners?lastName=", "weight": 3},
+    {"path": "/owners?lastName=Davis", "weight": 2},
+    {"path": "/owners/1", "weight": 3},
+    {"path": "/owners/5", "weight": 2},
+    {"path": "/vets.html", "weight": 2},
+    {"path": "/vets", "weight": 1},
+    {"path": "/owners/find", "weight": 1},
+    {"method": "POST", "path": "/owners/new", "content_type": "application/x-www-form-urlencoded",
+     "body": "firstName=Lab&lastName=Run&address=1+Main+St&city=Ankara&telephone=5551234567", "weight": 1, "write": true}
+  ]
+}

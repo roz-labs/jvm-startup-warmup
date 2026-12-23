@@ -1,0 +1,9 @@
+target/
+results/
+*.log
+.idea/
+*.iml
+.vscode/
+bench/work/
+__pycache__/
+.DS_Store

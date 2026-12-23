@@ -1,0 +1,48 @@
+spring:
+  application:
+    name: bench-app
+  main:
+    banner-mode: off
+  threads:
+    virtual:
+      enabled: false   # platform threads by default; flip to compare
+  datasource:
+    # Persistent database with pre-loaded data (lab.py restores it from a template before every run):
+    # Postgres, or H2 as a TCP server when there is no Docker. lab.py sets DB_URL.
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/bench}
+    username: ${DB_USER:bench}
+    password: ${DB_PASSWORD:bench}
+  sql:
+    init:
+      mode: never              # schema comes from db/schema.sql via lab.py, not at app startup
+      schema-locations: classpath:db/schema.sql
+  cache:
+    type: simple
+
+server:
+  port: ${PORT:8080}
+  shutdown: immediate
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,startup
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+bench:
+  seed:
+    enabled: false             # only lab.py's template build turns this on
+    categories: 20
+    products: 2000
+    customers: 500
+    orders: 500
+    random-seed: 42
+
+logging:
+  level:
+    root: INFO
+
