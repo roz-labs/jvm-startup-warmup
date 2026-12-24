@@ -53,8 +53,9 @@ bring it up there.
    the jar (`python3 scripts/lab.py list`), and load only if the question is about requests (`--duration-s 0` for
    startup). Say what differs from today's start command. Show the plan, wait for a yes, run, show the summary, say
    what it answers.
-3. **Options.** Read `references/pitfalls.md` and check its entries against the facts. Offer what could be tried, each
-   with what it needs, costs, risks and would show. The developer chooses.
+3. **Options.** Read `references/questions.md` and answer its questions for what you want to offer; `references/pitfalls.md`
+   says what was seen on which version. Offer what could be tried, each with what it needs, costs, risks and would show.
+   The developer chooses.
 4. **Experiment.** Today's state and the chosen option in the same session: plan, yes, summary.
 5. **Meaning.** What the result says about the hypothesis, what the option would need in production, what is still
    unknown. Then back to 3, or stop.

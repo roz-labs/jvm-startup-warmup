@@ -70,7 +70,7 @@ current sources.
 | `gc` | The explicitly selected GC; `null` if none (the JVM picks one from the CPUs and memory it sees) |
 | `agents` | `-javaagent`, `-agentpath`, `-agentlib` |
 | `module_options` | `--add-opens`, `--add-exports`, `--add-modules` ... |
-| `cds`, `aot_cache` | CDS archive and JDK 25 AOT cache options |
+| `cds`, `aot_cache` | CDS archive and AOT cache options |
 | `jit`, `memory`, `cpu` | `TieredStopAtLevel`, `-Xmx`, `MaxRAMPercentage`, `ActiveProcessorCount` ... |
 | `spring_properties` | `-Dspring.*` and `--spring.*` |
 | `diagnostic_options` | Options that may affect measurements, such as `-Xlog`, JFR, `LogCompilation` |

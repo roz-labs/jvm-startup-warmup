@@ -1,44 +1,70 @@
-# Known pitfalls
+# Pitfalls that were seen, each with the version it was seen on
 
-Things that make a startup technique fail, get ignored, or mislead a measurement. Each entry has a status, the
-date it was last checked and its source. These are facts as they were found, not instructions: newer JDK, Spring or
-agent releases may change them. Before an entry shapes an answer, check it against the doctor facts and, when it
-matters, against the JVM (`doctor --flags`, `doctor --cache`) and current sources.
+What was tried or read, on which version, and what happened. An entry stays true for the version it names and says nothing
+about another one: a later JDK, another vendor's build or a newer framework can behave differently. For the versions in front
+of you ask the JVM (`doctor --flags`, `doctor --cmd ... --cache`, a run) and the documentation of that release, and give
+the version with every entry you use. What is not listed was not tried.
 
-Status: **sourced** (official documentation or JDK issue), **measured** (seen in this tool's own runs, with the
-setup), **hypothesis** (an explanation not measured), **uncertain** (reports exist, no official statement found),
-**tool fact** (how this tool works).
+## JDK AOT cache: what a run may change
 
-## JDK AOT cache (Project Leyden) and CDS
+Tried on 2026-12-24 with Temurin 25.0.5.1, 26.0.2.1 and 27.0.1.1 on Linux x64: a tiny program (one jar and two libraries),
+cache trained with G1 on a machine with 4 CPUs and 15 GB. Whether the application runs and whether it uses the cache are
+two questions. In the default mode the application ran in every row below, also without the cache. The cells say what
+came from the cache:
 
-| Pitfall | Status | Checked | Source |
+- **used**: nearly all classes, and on 26 and 27 also the JVM's own ready-made machine code (its "AOT code cache").
+- **classes only**: nearly all classes, but the JVM refused that machine code. `-Xlog:aot*=debug` says so, the default output
+  does not.
+- **not used**: nothing.
+
+With `-XX:AOTMode=on` the JVM stops instead of running where a cell says "not used" or "stops".
+
+| Only the run has it, the training did not | 25 | 26 | 27 |
 |---|---|---|---|
-| Training and every run must use the same JDK release, hardware architecture and operating system. In practice the same build: a cache from Zulu 25.0.5.1 was rejected by Temurin 25.0.5.1 ("created by a different version or build of HotSpot"). | sourced + measured | 2026-12-21 | [JEP 483](https://openjdk.org/jeps/483); measured with `doctor --cache` |
-| The class path must be identical to training, except that a run may append entries; it may contain only JAR files, no directories. A copied folder that lost the jars' modification times was rejected ("timestamp has changed"). | sourced + measured | 2026-12-21 | [JEP 483](https://openjdk.org/jeps/483); measured |
-| Form of the jar: Spring Boot says the cache must be used with the extracted form (`java -Djarmode=tools -jar app.jar extract`), "otherwise it has no effect". Measured on JDK 25, a cache trained and run with the fat jar did work, but less: median time until ready 3915 -> 2789 ms with the fat jar, 3607 -> 1949 ms with the extracted one. A result measured with the extracted jar therefore does not hold for an image that starts the fat jar. | sourced + measured (bench-app, Temurin 25.0.5.1, Linux x64, 5 starts each, cache trained by a start without requests) | 2026-12-22 | [Spring Boot: AOT Cache](https://docs.spring.io/spring-boot/reference/packaging/aot-cache.html) |
-| When a constraint is violated the JVM by default warns and ignores the cache; with `-XX:AOTMode=on` it reports an error and exits. A measurement with an ignored cache looks like a slow mode. With an ignored cache no class came from the JDK's own archive either (0 of 9,345; without the cache option 1,444 of 9,330); the start was not measurably slower for it (median 3023 against 2976 ms, 8 starts each, the ranges overlap). | sourced + measured (bench-app, Temurin 25.0.5.1, Linux x64) | 2026-12-23 | [JEP 483](https://openjdk.org/jeps/483); measured with `-Xlog:class+load` |
-| Options that only the run has, for example because a deployment file adds them. Accepted: a `-D` property, `-Xmx512m`, `-Xss2m`, `-XX:MaxRAMPercentage`, `-XX:+UseSerialGC`, `-XX:ActiveProcessorCount`, `-XX:+ExitOnOutOfMemoryError`, `-XX:+HeapDumpOnOutOfMemoryError`, `-Xlog:gc`. Refused: `-javaagent`, `--add-opens`, `--enable-native-access`, `-XX:StartFlightRecording`, `-XX:+UseZGC`. Others were not tried; `doctor --cmd --cache` asks the JVM. | measured (bench-app, Temurin 25.0.5.1, Linux x64, cache trained with G1 and without these options) | 2026-12-23 | measured with `-XX:AOTMode=on` |
-| Module options: `-m`, `--module-path`, `--add-modules`, `--enable-native-access` must be identical; JEP 483 says `--add-exports`, `--add-opens`, `--add-reads`, `--illegal-native-access`, `--limit-modules`, `--patch-module`, `--upgrade-module-path` must not be used. JDK 25 relaxed this for `--add-opens` only: the cache is used when the exact same `--add-opens` set is given in training and at run time. | sourced | 2026-12-21 | [JEP 483](https://openjdk.org/jeps/483), [JDK-8352003](https://bugs.openjdk.org/browse/JDK-8352003) (fixed in 25) |
-| JVMTI agents that rewrite class files (ClassFileLoadHook) or add to the class loader search must not be used. JDK 25 fixed training failing outright when any `-javaagent` was given. On JDK 25.0.5.1 a cache trained and run with the same small Java agent (a registered transformer that changes nothing) was accepted and used; the same agent given only at run time was refused ("Mismatched values for property jdk.module.addmods: java.instrument specified during runtime but not during dump time"). An agent that does rewrite classes was not tried. Whether a specific APM agent (for example Dynatrace OneAgent) works with the cache was not found in its vendor documentation; community reports of crashes or an ignored cache exist. | sourced + measured (tiny program and bench-app, Linux) + uncertain (APM agents) | 2026-12-23 | [JEP 483](https://openjdk.org/jeps/483), [JDK-8356693](https://bugs.openjdk.org/browse/JDK-8356693) (fixed in 25) |
-| ZGC in training and run: JEP 483 says ZGC is "not yet supported" and JEP 516 (release 26) lifts that. On JDK 25 the JVM still accepted such a cache, but without the AOT-linked classes; on 26 and 27 it was used with them. How much startup time the partial use on 25 saves was not measured. | sourced + measured (tiny program, Temurin 25.0.5.1, 26.0.2.1, 27.0.1.1, Linux x64) | 2026-12-21 | [JEP 483](https://openjdk.org/jeps/483), [JEP 516](https://openjdk.org/jeps/516); measured with `-XX:AOTMode=on` and `auto`, `-Xlog:aot` |
-| `UseCompressedOops` must have the same value in training and run, or the whole cache is rejected, on 26 and 27 too. ZGC turns it off, so a cache trained with G1 was rejected by a ZGC run and the other way round. A heap above about 32 GB also turns it off: trained with G1 `-Xmx2g`, rejected by G1 `-Xmx40g`. | measured (tiny program, Temurin 25.0.5.1, 26.0.2.1, 27.0.1.1, Linux x64) | 2026-12-21 | measured with `-XX:AOTMode=on` and `auto`, `-Xlog:aot` |
-| Other changes of garbage collector: JEP 483 allows them. Trained with G1 and run with Serial, the cache was used on 25 and 26. On 27 classes still came from it in the default mode, but `-XX:AOTMode=on` stopped the JVM, so that option refuses more there than the default mode does. | sourced + measured (tiny program, Temurin 25.0.5.1, 26.0.2.1, 27.0.1.1, Linux x64) | 2026-12-21 | [JEP 483](https://openjdk.org/jeps/483), [JEP 516](https://openjdk.org/jeps/516); measured with `-XX:AOTMode=on` and `auto`, `-Xlog:aot` |
-| Adding `-XX:StartFlightRecording` at launch adds the `jdk.jfr` module; the module graph no longer matches training and the cache is not used at all ("Mismatched values for property jdk.module.addmods"), unless training had the same option. Starting JFR later with `jcmd <pid> JFR.start` keeps the cache; so do `-Xlog:class+load` and `-XX:+LogCompilation`. | measured (JDK 25.0.5.1, Linux) | 2026-12-21 | this tool (`diagnose` design) |
-| Method profiles in the cache (JEP 515) come only from what ran during training. A training that stops at `onRefresh` has none for the request paths: on bench-app the first request took 127 ms with such a cache and 50 ms with one trained under load. | sourced + measured (bench-app, JDK 25, Mac) | 2026-12-21 | [JEP 515](https://openjdk.org/jeps/515); this tool's sessions |
-| Adapter caching trained on a CPU with more instruction-set features than the run host may crash (SIGILL); a reported workaround is `-XX:-AOTAdapterCaching`. | uncertain (secondary sources, not reproduced) | 2026-12-21 | ask the JVM (`doctor --flags AOTAdapterCaching`) and search current JDK issues |
+| `-D` property, `-Xss2m`, `-XX:MaxRAMPercentage=50`, `-XX:ActiveProcessorCount=2` | used | used | used |
+| `-Xmx512m`, `-XX:+UseSerialGC`, `-XX:+UseParallelGC` | used | classes only | classes only; `AOTMode=on` stops |
+| `-XX:+UseZGC`, `-XX:-UseCompressedOops` | not used | not used | not used |
+| `--add-opens`, `--add-exports`, `--add-reads`, `--enable-native-access` | not used | not used | not used |
+| `-javaagent` (an agent that changes no class), `-XX:StartFlightRecording` | not used | not used | not used |
+| jars in another folder, modification times kept | used | used | used |
+| jars with other modification times, application jar renamed | not used | not used | not used |
+
+How much startup time "classes only" costs against "used" was not measured.
+
+| Training and run both have it | 25 | 26 | 27 |
+|---|---|---|---|
+| `-Xmx512m`, `-XX:+UseSerialGC` | used | used | used |
+| `-XX:+UseZGC` | used, fewer classes (772 of 775; 871 with G1) | used | used |
+| `--add-opens`, `--add-exports`, `--add-reads`, `--enable-native-access`, `--add-modules` | used | used | used |
+| `-javaagent` (an agent that changes no class) | used | used | used |
+| `-XX:StartFlightRecording` | used for about half of the classes | same | same |
+
+An agent that rewrites classes, as monitoring agents do, was not tried. JEP 483, written for JDK 24, still says that
+`--add-exports`, `--add-opens` and `--add-reads` must not be used and that ZGC is not supported.
+
+## JDK AOT cache: other observations
+
+| What was seen | Where | Date |
+|---|---|---|
+| A cache trained with Zulu 25.0.5.1 was refused by Temurin 25.0.5.1: "created by a different version or build of HotSpot". | `doctor --cache` | 2026-12-21 |
+| Form of the jar: a cache trained and used with the fat jar worked, but less. Median time until ready 3915 -> 2789 ms with the fat jar, 3607 -> 1949 ms with the extracted one. The Spring Boot 4.2.0 documentation says that the cache has no effect without the extracted form. | bench-app, Temurin 25.0.5.1, Linux x64, 5 starts each, trained by a start without requests | 2026-12-22 |
+| When the cache was not used, no class came from the JDK's own archive either (0 of 9,345; without the cache option 1,444 of 9,330). The start was not measurably slower for it (median 3023 against 2976 ms, 8 starts each, the ranges overlap). | bench-app, Temurin 25.0.5.1, Linux x64 | 2026-12-23 |
+| A cache trained with G1 and `-Xmx2g` was not used by G1 with `-Xmx40g`: such a heap turns compressed object pointers off. | tiny program, Temurin 25.0.5.1, 26.0.2.1, 27.0.1.1, Linux x64 | 2026-12-21 |
+| JFR started later with `jcmd <pid> JFR.start`, `-Xlog:class+load` and `-XX:+LogCompilation` left the cache in use. | Temurin 25.0.5.1, Linux | 2026-12-21 |
+| The first request took 127 ms with a cache trained by a start without requests and 50 ms with one trained under load. | bench-app, Zulu 25.0.5.1, Mac | 2026-12 |
 
 ## Spring AOT (`process-aot`, `-Dspring.aot.enabled=true`)
 
-| Pitfall | Status | Checked | Source |
-|---|---|---|---|
-| The classpath and the bean definitions are fixed at build time: `@Profile` and profile-specific configuration have limitations, and properties that decide whether a bean is created (`@ConditionalOnProperty`, `*.enabled`) are not supported at run time. | sourced | 2026-12 | [Spring Boot: Ahead-of-Time Processing With the JVM](https://docs.spring.io/spring-boot/reference/packaging/aot.html) |
-| With Spring AOT the bench-app startup-steps endpoint is decided at build time and is not registered; `scripts/startup-steps.py` needs a build without Spring AOT. | tool fact | 2026-12 | `scripts/startup-steps.py --help` |
+| What was seen | Where | Date |
+|---|---|---|
+| The documentation says: the classpath and the beans are fixed at build time, `@Profile` and profile-specific configuration have limitations, and properties that decide whether a bean is created (`@ConditionalOnProperty`, `.enabled`) are not supported at run time. | [Spring Boot 4.2.0 documentation](https://docs.spring.io/spring-boot/reference/packaging/aot.html) (the link leads to the current version) | 2026-12-24 |
 
-## Measurement
+## Measurements on bench-app
 
-| Pitfall | Status | Checked | Source |
-|---|---|---|---|
-| A self-warmup before readiness (`--warmup N`: N requests the app sends to itself) removed most of the first-request cost (112 to 2.7 ms) and added 430 to 610 ms to startup. That it warms only the paths it calls is a hypothesis (its requests were GETs; the load also writes). | measured + hypothesis (bench-app, JDK 25, Mac) | 2026-12 | this tool's sessions |
-| With a JDBC pool that opens on first use, part of the first request is opening connections, not JIT or class loading. | measured (bench-app, HikariCP default) | 2026-12 | this tool's sessions |
-| C1-only (`-XX:TieredStopAtLevel=1`) showed no latency cost at one load level (200 req/s). CPU per request was not measured; that it costs more CPU at higher load or under a CPU limit is a hypothesis. | measured + hypothesis (bench-app) | 2026-12 | this tool's sessions |
-| `--cpus` on macOS only changes what the JVM believes (`ActiveProcessorCount`); it still runs on all cores. Linux and Windows use CPU affinity, not a CPU quota like a Kubernetes/OpenShift CPU limit. | tool fact | 2026-12 | `HARNESS.md` "CPU count" |
+Of one application and one machine each; whether another application behaves the same is open.
+
+| What was seen | Where | Date |
+|---|---|---|
+| A self-warmup before readiness (`--warmup 300`) cut the first request from 112 to 2.7 ms and added 430 to 610 ms to the time until ready. Only GET requests were sent; whether other paths got faster was not measured. | Zulu 25.0.5.1, Mac | 2026-12 |
+| With the connection pool's default settings part of the first request was opening database connections. | HikariCP, JDK 25 | 2026-12 |
+| C1 only (`-XX:TieredStopAtLevel=1`) showed no higher latency at 200 requests per second. Higher load and CPU per request were not measured. | Zulu 25.0.5.1, Mac | 2026-12 |

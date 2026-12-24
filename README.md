@@ -114,7 +114,8 @@ python3 scripts/lab.py run --mode plain,aot-cache --runs 3 --duration-s 0 --labe
 | [SKILL.md](SKILL.md) | what the agent is told, and every command |
 | [references/HARNESS.md](references/HARNESS.md) | how everything is built, measured and recorded; `lab-target.json` |
 | [references/DOCTOR.md](references/DOCTOR.md) | what the facts about a jar, a start command and a machine mean |
-| [references/pitfalls.md](references/pitfalls.md) | known pitfalls, with dates and sources |
+| [references/questions.md](references/questions.md) | what to find out before trying a technique, and who can answer it for your versions |
+| [references/pitfalls.md](references/pitfalls.md) | pitfalls that were seen, each with the version it was seen on |
 | [assets/bench-app](assets/bench-app/README.md) | the sample application |
 
 ## License
