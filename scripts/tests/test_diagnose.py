@@ -168,8 +168,11 @@ class RealRun(unittest.TestCase):
                     time.sleep(0.1)
                 raise AssertionError("not ready")
 
-            argv = ["java", *D.jvm_flags("diag", "aot"), "-XX:AOTCache=hold.aot", "-cp", "hold.jar", "Hold"]
-            marks = D.run_one(argv, out, ready, lambda: time.sleep(2), cwd=d, grace_s=120)
+            argv = ["java", *D.jvm_flags("diag", "aot"), "-XX:AOTCache=hold.aot",
+                    "-XX:OnOutOfMemoryError=echo left-in-a-record", "-cp", "hold.jar", "Hold"]
+            marks = D.run_one(argv, out, ready, lambda: time.sleep(2), cwd=d, grace_s=120,
+                              secrets={"PW": "left-in-a-record"})
+            self.assertEqual(marks["private"], {D.JFR_FILE: "removed", D.COMP_LOG: "removed"})
             f = D.facts(out, marks)
             log = (out / "app.log").read_text(errors="replace")
             self.assertTrue(marks["jfr_start"]["ok"], marks)

@@ -1694,7 +1694,8 @@ def cmd_diagnose(a):
                 reset_db("run_db")
                 marks = diagnose.run_one(diag_cmd(cfg, rel(out), ports), out,
                                          lambda p, ports=ports, out=out: wait_ready(p, ports, out / "app.log"),
-                                         load, cpus=lim.get("app"), env=app_env(ports, "run_db"), cwd=troot())
+                                         load, cpus=lim.get("app"), env=app_env(ports, "run_db"), cwd=troot(),
+                                         secrets={n: os.environ[n] for n in targetfile.named_env(T)})
                 f = diagnose.facts(out, marks)
                 (out / "facts.json").write_text(json.dumps(f, indent=1), encoding="utf-8")
                 kinds = f["classes"].get("by_phase_and_kind", {}).get("until_ready", {})

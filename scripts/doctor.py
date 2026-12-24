@@ -5,7 +5,7 @@ doctor.py: what is there, read without starting the application.
 Three layers, each needs a little more input:
 
   jar      the jar file alone (zip entries, MANIFEST.MF, class file headers)
-  launch   the command or JAVA_OPTS the application is started with (text only)
+  launch   the -XX options of a start command or JAVA_OPTS: does the java on PATH recognize them?
   env      this machine: OS, CPUs, the java on PATH, Docker, cgroup limits
 
   python3 scripts/doctor.py --jar app.jar
@@ -35,46 +35,11 @@ import sys
 import zipfile
 from pathlib import Path
 
-SCHEMA = "jvm-startup-warmup/doctor-facts/1"
+SCHEMA = "jvm-startup-warmup/doctor-facts/3"
 
 # class file major version -> Java feature release (major 45 = Java 1.1, 52 = 8, 65 = 21, 69 = 25)
 def java_of_major(major):
     return major - 44 if major >= 49 else None
-
-
-# Library families, matched on the jar file name (artifactId prefix). Facts, not judgements:
-# the tool says "spring-boot-devtools is on the classpath", the agent decides what it means.
-LIB_FAMILIES = {
-    "data_access": {
-        "spring-jdbc": "Spring JDBC (JdbcTemplate / JdbcClient)",
-        "spring-data-jdbc": "Spring Data JDBC",
-        "spring-data-jpa": "Spring Data JPA",
-        "hibernate-core": "Hibernate ORM",
-        "mybatis": "MyBatis",
-        "jooq": "jOOQ",
-        "spring-data-r2dbc": "Spring Data R2DBC",
-        "spring-data-mongodb": "Spring Data MongoDB",
-    },
-    "jdbc_driver": {
-        "postgresql": "PostgreSQL", "ojdbc": "Oracle", "mysql-connector": "MySQL", "mariadb-java-client": "MariaDB",
-        "mssql-jdbc": "SQL Server", "h2": "H2", "hsqldb": "HSQLDB", "derby": "Derby", "db2": "Db2",
-    },
-    "connection_pool": {"HikariCP": "HikariCP", "tomcat-jdbc": "Tomcat JDBC pool", "commons-dbcp2": "DBCP2"},
-    "migration": {"flyway-core": "Flyway", "liquibase-core": "Liquibase"},
-    "web_server": {
-        "tomcat-embed-core": "Tomcat", "jetty-server": "Jetty", "undertow-core": "Undertow",
-        "reactor-netty-http": "Reactor Netty",
-    },
-    "web_stack": {"spring-webmvc": "Spring MVC", "spring-webflux": "Spring WebFlux"},
-    "observability": {
-        "spring-boot-actuator": "Spring Boot Actuator", "micrometer-core": "Micrometer",
-        "opentelemetry-api": "OpenTelemetry API", "dd-trace-api": "Datadog tracer API",
-    },
-    "dev_tools": {"spring-boot-devtools": "Spring Boot DevTools"},
-    "jarmode": {"spring-boot-jarmode-tools": "jarmode tools (extract)", "spring-boot-jarmode-layertools": "jarmode layertools"},
-    "cloud": {"spring-cloud-context": "Spring Cloud", "spring-cloud-config-client": "Spring Cloud Config client"},
-}
-LIB_RE = re.compile(r"^(?P<name>.+?)-(?P<version>\d[\w.+-]*)\.jar$")
 
 
 def unknown(reason):
@@ -100,24 +65,6 @@ def class_major(data):
     if len(data) < 8 or data[:4] != b"\xca\xfe\xba\xbe":
         return None
     return struct.unpack(">H", data[6:8])[0]
-
-
-def lib_entry(name):
-    m = LIB_RE.match(name)
-    return {"file": name, "name": m.group("name"), "version": m.group("version")} if m else {"file": name, "name": name[:-4], "version": None}
-
-
-def families(libs):
-    out = {}
-    for fam, table in LIB_FAMILIES.items():
-        found = []
-        for lib in libs:
-            for prefix, label in table.items():
-                if lib["name"] == prefix or lib["name"].startswith(prefix + "-") or (
-                        prefix in ("ojdbc", "mysql-connector", "db2") and lib["name"].startswith(prefix)):
-                    found.append({"label": label, "jar": lib["file"]})
-        out[fam] = found
-    return out
 
 
 def jar_facts(path):
@@ -150,14 +97,14 @@ def jar_facts(path):
     main = mf.get("Main-Class", "")
     if nested and "BOOT-INF/" in mf.get("Spring-Boot-Classes", "BOOT-INF/"):
         layout, evidence = "spring-boot-fat-jar", f"{len(nested)} jars nested under BOOT-INF/lib/, Main-Class {main}"
-        libs = [lib_entry(n.rsplit("/", 1)[1]) for n in nested]
+        libs = [n.rsplit("/", 1)[1] for n in nested]
         app_prefix = mf.get("Spring-Boot-Classes", "BOOT-INF/classes/")
     elif class_path:
         missing = [c for c in class_path if not (p.parent / c).is_file()]
         layout = "classpath-manifest"
         evidence = (f"Class-Path lists {len(class_path)} jars next to the jar"
                     + (f"; {len(missing)} of them missing on disk" if missing else "; all present on disk"))
-        libs = [lib_entry(c.rsplit("/", 1)[-1]) for c in class_path]
+        libs = [c.rsplit("/", 1)[-1] for c in class_path]
         f["class_path_missing"] = missing
         app_prefix = ""
     elif "org/springframework/boot/loader/" in "".join(names[:2000]) or "WEB-INF/lib/" in "".join(names[:2000]):
@@ -166,8 +113,7 @@ def jar_facts(path):
         layout, evidence, libs, app_prefix = "plain-jar", "no nested jars and no Class-Path in the manifest", [], ""
     f["layout"] = {"value": layout, "evidence": evidence}
     f["spring_boot_loader_main"] = main.startswith("org.springframework.boot.loader")
-    f["libraries"] = {"count": len(libs), "jars": sorted(libs, key=lambda x: x["file"])}
-    f["library_families"] = families(libs)
+    f["libraries"] = {"count": len(libs), "jars": sorted(libs)}  # names only: what a library is, the agent knows
 
     app_classes = [n for n in names if n.endswith(".class") and n.startswith(app_prefix)
                    and not n.startswith("org/springframework/boot/loader/") and not n.startswith("META-INF/")]
@@ -207,11 +153,7 @@ def jar_facts(path):
     return f
 
 
-# --------------------------------------------------------------------------- launch layer
-
-GC_FLAGS = {"-XX:+UseZGC": "ZGC", "-XX:+UseG1GC": "G1", "-XX:+UseParallelGC": "Parallel", "-XX:+UseSerialGC": "Serial",
-            "-XX:+UseShenandoahGC": "Shenandoah", "-XX:+UseEpsilonGC": "Epsilon"}
-
+# --------------------------------------------------------------------------- launch layer (read_tokens: for cachecheck.py)
 
 def split_cmd(text):
     return shlex.split(text, posix=(os.name != "nt"))
@@ -242,71 +184,12 @@ def read_tokens(tokens, is_cmd):
 
 
 def launch_facts(cmd=None, java_opts=()):
-    """cmd: the whole start command; java_opts: option strings (JAVA_OPTS, JDK_JAVA_OPTIONS ...) as the start script adds them."""
-    sources = ([{"kind": "cmd", "text": cmd}] if cmd else []) + [{"kind": "java_opts", "text": o} for o in java_opts]
-    if not sources:
-        return unknown("no start command or JAVA_OPTS given (--cmd / --java-opts)")
-
-    f = {"inputs": sources}
-    jvm, target, app = [], None, []
-    for o in java_opts:  # in the given order, before the command's own options (java $JAVA_OPTS ... -jar)
-        jvm += read_tokens(split_cmd(o), is_cmd=False)[0]
-    if cmd:
-        more, target, app = read_tokens(split_cmd(cmd), is_cmd=True)
-        jvm += more
-    f["started_with"] = target or unknown("no -jar or main class in the command (only options given)")
-    f["jvm_options"] = jvm
-    f["app_args"] = app
-
-    def opts(prefix):
-        return [o for o in jvm if o.startswith(prefix)]
-
-    def val(prefix):
-        v = opts(prefix)
-        return v[-1][len(prefix):] if v else None  # last one wins, like the JVM
-
-    gcs = [GC_FLAGS[o] for o in jvm if o in GC_FLAGS]
-    f["gc"] = {"value": gcs[-1], "evidence": [o for o in jvm if o in GC_FLAGS]} if gcs else \
-        {"value": None, "evidence": "no -XX:+Use*GC option: the JVM picks one by ergonomics (CPU/memory it sees)"}
-    if "-XX:+ZGenerational" in jvm or "-XX:-ZGenerational" in jvm:
-        f["gc"]["zgc_generational_flag"] = [o for o in jvm if "ZGenerational" in o]
-    f["agents"] = [{"kind": o.split(":", 1)[0].lstrip("-"), "value": o.split(":", 1)[1] if ":" in o else ""}
-                   for o in jvm if o.startswith(("-javaagent:", "-agentpath:", "-agentlib:"))]
-    f["module_options"] = {k: [o.split("=", 1)[1] for o in jvm if o.startswith(f"--{k}=")]
-                           for k in ("add-opens", "add-exports", "add-modules", "add-reads", "enable-native-access")}
-    f["cds"] = {k: v for k, v in {
-        "SharedArchiveFile": val("-XX:SharedArchiveFile="),
-        "ArchiveClassesAtExit": val("-XX:ArchiveClassesAtExit="),
-        "AutoCreateSharedArchive": "-XX:+AutoCreateSharedArchive" in jvm or None,
-        "Xshare": val("-Xshare:"),
-    }.items() if v is not None}
-    f["aot_cache"] = {k: v for k, v in {
-        "AOTCache": val("-XX:AOTCache="),
-        "AOTMode": val("-XX:AOTMode="),
-        "AOTCacheOutput": val("-XX:AOTCacheOutput="),
-        "AOTConfiguration": val("-XX:AOTConfiguration="),
-        "AOTReplayTraining": "-XX:-AOTReplayTraining" in jvm and "off" or None,
-        "AOTAdapterCaching": "-XX:-AOTAdapterCaching" in jvm and "off" or None,
-    }.items() if v is not None}
-    f["jit"] = {k: v for k, v in {
-        "TieredStopAtLevel": val("-XX:TieredStopAtLevel="),
-        "TieredCompilation": "off" if "-XX:-TieredCompilation" in jvm else None,
-        "CICompilerCount": val("-XX:CICompilerCount="),
-        "interpreted_only": True if "-Xint" in jvm else None,
-    }.items() if v is not None}
-    f["memory"] = {k: v for k, v in {
-        "Xms": val("-Xms"), "Xmx": val("-Xmx"), "Xss": val("-Xss"),
-        "MaxRAMPercentage": val("-XX:MaxRAMPercentage="), "InitialRAMPercentage": val("-XX:InitialRAMPercentage="),
-    }.items() if v is not None}
-    f["cpu"] = {k: v for k, v in {"ActiveProcessorCount": val("-XX:ActiveProcessorCount=")}.items() if v is not None}
-    f["spring_properties"] = {o[2:].split("=", 1)[0]: (o.split("=", 1)[1] if "=" in o else "")
-                              for o in jvm if o.startswith("-Dspring.")}
-    f["spring_properties"].update({a[2:].split("=", 1)[0]: (a.split("=", 1)[1] if "=" in a else "")
-                                   for a in app if a.startswith("--spring.")})
-    f["diagnostic_options"] = [o for o in jvm if o.startswith(("-Xlog", "-XX:+UnlockDiagnosticVMOptions",
-                                                               "-XX:+UnlockExperimentalVMOptions", "-XX:StartFlightRecording",
-                                                               "-XX:+LogCompilation", "-verbose"))]
-    return f
+    """Which -XX options of a start command and JAVA_OPTS the java on PATH does not recognize. What the command says is
+    not repeated or explained here: whoever gives it can read it."""
+    names = {n for text in [*java_opts, *([cmd] if cmd else [])] for n in xx_names(split_cmd(text))}
+    q = flag_query(sorted(names)) if names else {}
+    return q if "unknown" in q else {"xx_asked": sorted(names),
+                                     "xx_not_recognized_by_local_java": [n for n, v in q.items() if not v["recognized"]]}
 
 
 # --------------------------------------------------------------------------- JVM flags (asked from the JVM itself)
@@ -472,11 +355,6 @@ def collect(jar=None, cmd=None, java_opts=(), env=False, flags=(), cache=None, t
         facts["launch"] = launch_facts(cmd, java_opts)
     if env:
         facts["env"] = env_facts()
-        la = facts.get("launch", {})
-        if "jvm_options" in la:  # the start command checked against the java on THIS machine
-            names = xx_names(la["jvm_options"])
-            q = flag_query(sorted(set(names))) if names else {}
-            la["xx_not_recognized_by_local_java"] = (q if "unknown" in q else sorted(n for n, v in q.items() if not v["recognized"]))
     if flags:
         facts["flag_query"] = flag_query(flags)
     if cache:  # the only part that starts a JVM with the app's options; it exits before the app's main method
@@ -505,26 +383,15 @@ def human(facts):
             s = j["spring_aot"]
             L.append(f"     Spring AOT classes: {s['bean_definitions_classes']} __BeanDefinitions, "
                      f"{s['application_context_initializer_classes']} __ApplicationContextInitializer")
-            fams = {k: ", ".join(sorted({x["label"] for x in v})) for k, v in j["library_families"].items() if v}
-            L.append(f"     libraries: {j['libraries']['count']} jars")
-            for k, v in fams.items():
-                L.append(f"       {k}: {v}")
+            libs = j["libraries"]
+            L.append(f"     libraries: {libs['count']} jars" + (": " + ", ".join(libs["jars"]) if libs["jars"] else ""))
     la = facts.get("launch")
     if la:
         if "unknown" in la:
             L.append(f"launch: unknown ({la['unknown']})")
         else:
-            st = la["started_with"]
-            L.append(f"launch {st.get('kind', '?')} {st.get('value', st.get('unknown', ''))}")
-            L.append(f"     gc: {la['gc']['value'] or 'not set (ergonomic choice)'}")
-            for key in ("agents", "cds", "aot_cache", "jit", "memory", "cpu", "spring_properties", "diagnostic_options"):
-                if la[key]:
-                    L.append(f"     {key}: {la[key]}")
-            mo = {k: v for k, v in la["module_options"].items() if v}
-            if mo:
-                L.append(f"     module_options: {mo}")
-            if "xx_not_recognized_by_local_java" in la:
-                L.append(f"     -XX options not recognized by java on PATH: {la['xx_not_recognized_by_local_java'] or 'none'}")
+            L.append(f"launch: {len(la['xx_asked'])} -XX options asked, not recognized by java on PATH: "
+                     + (", ".join(la["xx_not_recognized_by_local_java"]) or "none"))
     e = facts.get("env")
     if e:
         jv = e["java"]

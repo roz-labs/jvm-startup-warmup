@@ -163,7 +163,8 @@ The file only describes how the developer already builds and starts the applicat
 - **A secret in the launch settings:** write `${NAME}` instead of the value, for example `-Dsome.password=${NAME}`,
   and set `NAME` in your shell. The value is read when the application is started. Plan, stamps, manifest and report
   keep the `${NAME}`, and the value is taken out of the files in which the JVM records its own command line (training
-  log, `compilation.xml`, `recording.jfr`). As with any `-D` option, other users of the machine can see it in the
+  log, `compilation.xml`, `recording.jfr`). `diagnose` then looks for the values in the last two files, and its report
+  warns if one is still there. As with any `-D` option, other users of the machine can see it in the
   process list while the application runs, and `lab.py` does not check what the application itself logs.
 - **Load:** the `requests` list, needed only for a load and for a cache trained with one. Every request that can change
   data (anything but GET/HEAD/OPTIONS) needs `"write": true`; whether writes happened is recorded in the session.

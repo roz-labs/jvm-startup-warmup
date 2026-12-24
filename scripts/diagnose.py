@@ -109,14 +109,17 @@ def vm_uptime(pid):
     return float(m.group(1).replace(",", ".")) if m else None
 
 
-# JFR events that hold command lines, system properties or environment variables: of the application, and
-# SystemProcess of every process on the machine. None of them is read here; the launch command is in manifest.json.
-PRIVATE_EVENTS = "jdk.JVMInformation,jdk.InitialSystemProperty,jdk.InitialEnvironmentVariable,jdk.SystemProcess"
+# JFR events that hold command lines, options, system properties or environment variables: of the application, of the
+# processes it starts, and (SystemProcess) of every process on the machine. None of them is read here; the launch command
+# is in manifest.json. A JDK can have others: remove_private looks for the secrets themselves afterwards.
+PRIVATE_EVENTS = ("jdk.JVMInformation,jdk.InitialSystemProperty,jdk.InitialEnvironmentVariable,jdk.SystemProcess,"
+                  "jdk.JavaAgent,jdk.NativeAgent,jdk.StringFlag,jdk.ProcessStart")
 
 
-def remove_private(out_dir):
+def remove_private(out_dir, secrets=None):
     """A password can be part of the launch command or the environment, and the JVM copies both into its own files:
-    take them out. Returns {file: "removed" | why not} for the files that exist."""
+    take them out. secrets = {NAME: value} of the ${NAME} the target file uses: a file that still has one of the values
+    is not reported as removed. Returns {file: "removed" | why not} for the files that exist."""
     done = {}
     jfr, clean = out_dir / JFR_FILE, out_dir / ("clean-" + JFR_FILE)
     if jfr.exists():
@@ -147,13 +150,19 @@ def remove_private(out_dir):
         else:
             part.unlink()
             done[COMP_LOG] = "not removed: no complete <vm_arguments> element"
+    for name, how in done.items():
+        data = (out_dir / name).read_bytes() if secrets and how == "removed" else b""
+        if left := [n for n, v in secrets.items() if v and v.encode() in data] if data else []:
+            done[name] = "the text of " + ", ".join(f"${{{n}}}" for n in left) + " is still in it"
     return done
 
 
-def run_one(argv, out_dir, wait_ready, load, cpus=None, env=None, cwd=None, jfr=True, grace_s=300):
+def run_one(argv, out_dir, wait_ready, load, cpus=None, env=None, cwd=None, jfr=True, grace_s=300,
+            secrets=None):
     """Start argv (already holding jvm_flags) once, wait_ready(proc), start JFR, load(), stop; returns marks.
 
-    wait_ready(proc) raises if the app does not get ready; load() runs the traffic (may be a no-op)."""
+    wait_ready(proc) raises if the app does not get ready; load() runs the traffic (may be a no-op).
+    secrets: see remove_private."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     marks = {"cmd": argv}
@@ -177,7 +186,7 @@ def run_one(argv, out_dir, wait_ready, load, cpus=None, env=None, cwd=None, jfr=
         finally:
             # a clean exit path writes compilation.xml completely (LogCompilation merges its per-thread logs then)
             marks["stop"] = proc_util.stop(proc, grace_s=grace_s)
-            marks["private"] = remove_private(out_dir)
+            marks["private"] = remove_private(out_dir, secrets)
     return marks
 
 
@@ -362,7 +371,7 @@ def config_section(name, f, cfg=None):
              + ("started after ready" if m.get("jfr_start", {}).get("ok") else
                 f"not started ({m.get('jfr_start', {}).get('output', 'disabled')[:200]})"))
     if left := {k: v for k, v in m.get("private", {}).items() if v != "removed"}:
-        L.append("- WARNING: these files still hold the launch command, and with it any password in it: "
+        L.append("- WARNING: these files can still hold a password from the launch command or the environment: "
                  + "; ".join(f"{k} ({v})" for k, v in left.items()))
     c = f["classes"]
     if c.get("present"):

@@ -30,7 +30,7 @@ rules that allow the script can refuse the chain.
 
 | in `scripts/` | what it answers |
 |---|---|
-| `lab.py doctor` | what is there, without starting the application: this machine, its JDK and the `-XX` flags it knows, a jar, a start command, whether the JVM accepts a cache |
+| `lab.py doctor` | what is there, without starting the application: this machine, its JDK and the `-XX` flags it knows, a jar, the `-XX` options of a start command that this JVM does not know, whether the JVM accepts a cache |
 | `lab.py list` | which modes and settings can be measured, which jars and caches are ready |
 | `lab.py run` | how long: until the service is ready, before and inside the Spring Boot start, for the first request and until it is warm under load; and the memory |
 | `lab.py diagnose` | what the JVM did in that time: classes and where they came from, JIT compilations, messages about the cache. Counts and lists, no times |

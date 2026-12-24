@@ -168,6 +168,12 @@ class Headers(unittest.TestCase):
         self.assertEqual(diagnose.remove_private(self.d), {diagnose.COMP_LOG: "removed"})
         self.assertEqual(comp.read_text(encoding="utf-8").split(), ["<x>", "<vm_arguments>", "</vm_arguments>", "<task/>"])
 
+    def test_a_secret_that_is_left_in_a_record_is_named(self):
+        comp = self.d / diagnose.COMP_LOG
+        comp.write_text(f"<vm_arguments>\n-Dpw={SECRET}\n</vm_arguments>\n<new_element pw='{SECRET}'/>\n", encoding="utf-8")
+        how = diagnose.remove_private(self.d, {"SVC_TOKEN": SECRET, "OTHER": "not-in-the-file"})[diagnose.COMP_LOG]
+        self.assertEqual(how, "the text of ${SVC_TOKEN} is still in it")
+
 
 if __name__ == "__main__":
     unittest.main()

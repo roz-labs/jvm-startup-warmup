@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 from pathlib import Path
 
@@ -48,7 +49,7 @@ class JarLayer(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
 
-    def test_boot_fat_jar_with_jpa_and_devtools(self):
+    def test_boot_fat_jar(self):
         jar = make_jar(self.tmp / "demo.jar", BOOT_MF, {
             "org/springframework/boot/loader/launch/JarLauncher.class": cls(61),
             "BOOT-INF/classes/com/example/Demo.class": cls(65),
@@ -59,6 +60,7 @@ class JarLayer(unittest.TestCase):
             "BOOT-INF/lib/ojdbc11-23.5.0.24.07.jar": b"",
             "BOOT-INF/lib/spring-boot-devtools-3.5.7.jar": b"",
             "BOOT-INF/lib/flyway-core-11.1.0.jar": b"",
+            "BOOT-INF/lib/a-name-nobody-knows.jar": b"",
             "BOOT-INF/classpath.idx": b"",
         })
         f = doctor.jar_facts(jar)
@@ -68,11 +70,10 @@ class JarLayer(unittest.TestCase):
         self.assertEqual(f["bytecode"]["app_classes_max"]["java"], 21)
         self.assertEqual(f["app_classes"], 2)  # loader classes are not application classes
         self.assertFalse(f["spring_aot"]["present"])
-        labels = {k: {x["label"] for x in v} for k, v in f["library_families"].items()}
-        self.assertEqual(labels["data_access"], {"Hibernate ORM", "Spring Data JPA"})
-        self.assertEqual(labels["jdbc_driver"], {"Oracle"})
-        self.assertEqual(labels["dev_tools"], {"Spring Boot DevTools"})
-        self.assertEqual(labels["migration"], {"Flyway"})
+        jars = ["a-name-nobody-knows.jar", "flyway-core-11.1.0.jar", "hibernate-core-6.6.1.Final.jar", "ojdbc11-23.5.0.24.07.jar",
+                "spring-boot-devtools-3.5.7.jar", "spring-data-jpa-3.5.0.jar"]
+        self.assertEqual(f["libraries"], {"count": 6, "jars": jars})
+        self.assertIn("libraries: 6 jars: " + ", ".join(jars), doctor.human({"jar": f}))  # the summary leaves none out
         self.assertTrue(f["indexes"]["classpath_idx"])
         self.assertFalse(f["indexes"]["layers_idx"])
         self.assertEqual(f["config_files"], ["BOOT-INF/classes/application.yml"])
@@ -114,43 +115,22 @@ class JarLayer(unittest.TestCase):
 
 
 class LaunchLayer(unittest.TestCase):
-    def test_prod_like_command(self):
-        f = doctor.launch_facts(
-            "java -XX:+UseZGC -javaagent:/opt/dynatrace/oneagent/agent.jar "
-            "--add-opens java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.util=ALL-UNNAMED "
-            "-XX:AOTCache=app.aot -XX:AOTMode=on -Xmx2g -XX:MaxRAMPercentage=75 -XX:ActiveProcessorCount=8 "
-            "-Dspring.aot.enabled=true -jar app.jar --spring.profiles.active=prod")
-        self.assertEqual(f["started_with"], {"kind": "jar", "value": "app.jar"})
-        self.assertEqual(f["gc"]["value"], "ZGC")
-        self.assertEqual(f["agents"], [{"kind": "javaagent", "value": "/opt/dynatrace/oneagent/agent.jar"}])
-        self.assertEqual(f["module_options"]["add-opens"], ["java.base/java.lang=ALL-UNNAMED", "java.base/java.util=ALL-UNNAMED"])
-        self.assertEqual(f["aot_cache"], {"AOTCache": "app.aot", "AOTMode": "on"})
-        self.assertEqual(f["memory"], {"Xmx": "2g", "MaxRAMPercentage": "75"})
-        self.assertEqual(f["cpu"], {"ActiveProcessorCount": "8"})
-        self.assertEqual(f["spring_properties"], {"spring.aot.enabled": "true", "spring.profiles.active": "prod"})
-        self.assertEqual(f["app_args"], ["--spring.profiles.active=prod"])
+    def test_every_xx_option_is_asked_and_nothing_else_is_said(self):
+        with mock.patch.object(doctor, "jvm_flags", return_value={"UseZGC": {}, "AOTCache": {}}):
+            f = doctor.launch_facts("java --limit-modules java.base -XX:+UseZGC -XX:AOTCache=app.aot -Xmx2g -Dx=y -jar app.jar --a=b",
+                                    ["-XX:+NoSuchFlagAnywhere -XX:-UseZGC"])
+            self.assertEqual(f, {"xx_asked": ["AOTCache", "NoSuchFlagAnywhere", "UseZGC"],
+                                 "xx_not_recognized_by_local_java": ["NoSuchFlagAnywhere"]})
+            self.assertIn("not recognized by java on PATH: NoSuchFlagAnywhere", doctor.human({"launch": f}))
+        with mock.patch.object(doctor, "jvm_flags", return_value=None):
+            self.assertIn("unknown", doctor.launch_facts("java -XX:+UseZGC -jar app.jar"))
+        self.assertEqual(doctor.launch_facts("java -jar app.jar")["xx_asked"], [])
 
-    def test_java_opts_come_first_and_last_value_wins(self):
-        f = doctor.launch_facts("java -XX:+UseZGC -XX:TieredStopAtLevel=4 -jar app.jar",
-                                ["-XX:+UseG1GC -XX:TieredStopAtLevel=1", "-agentpath:/opt/x/libagent.so=opt"])
-        self.assertEqual(f["gc"]["value"], "ZGC")  # the command's own option comes after JAVA_OPTS
-        self.assertEqual(f["jit"], {"TieredStopAtLevel": "4"})
-        self.assertEqual(f["agents"], [{"kind": "agentpath", "value": "/opt/x/libagent.so=opt"}])
-
-    def test_cds_main_class_and_no_gc(self):
-        f = doctor.launch_facts("java -Xshare:auto -XX:SharedArchiveFile=app.jsa -cp app.jar:lib/* com.example.Demo arg1")
-        self.assertEqual(f["started_with"], {"kind": "main_class", "value": "com.example.Demo"})
-        self.assertEqual(f["cds"], {"SharedArchiveFile": "app.jsa", "Xshare": "auto"})
-        self.assertIsNone(f["gc"]["value"])
-        self.assertEqual(f["app_args"], ["arg1"])
-
-    def test_options_only(self):
-        f = doctor.launch_facts(None, ["-Xlog:class+load -XX:-TieredCompilation -XX:-AOTReplayTraining"])
-        self.assertIn("unknown", f["started_with"])
-        self.assertEqual(f["jit"], {"TieredCompilation": "off"})
-        self.assertEqual(f["aot_cache"], {"AOTReplayTraining": "off"})
-        self.assertEqual(f["diagnostic_options"], ["-Xlog:class+load"])
-        self.assertIn("unknown", doctor.launch_facts(None, []))
+    def test_tokens_of_a_command(self):  # cachecheck.py builds the JVM's check from them
+        jvm, target, app = doctor.read_tokens(doctor.split_cmd(
+            "java --add-opens java.base/java.lang=ALL-UNNAMED -cp app.jar:lib/a.jar com.example.Demo arg1"), is_cmd=True)
+        self.assertEqual(jvm, ["--add-opens=java.base/java.lang=ALL-UNNAMED", "-cp", "app.jar:lib/a.jar"])
+        self.assertEqual((target, app), ({"kind": "main_class", "value": "com.example.Demo"}, ["arg1"]))
 
 
 FLAGS_SAMPLE = """[Global flags]
@@ -198,7 +178,7 @@ class Cli(unittest.TestCase):
                             "--json", "--out", str(out)], capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(json.loads(p.stdout)["schema"], doctor.SCHEMA)
-        self.assertEqual(json.loads(out.read_text())["launch"]["gc"]["value"], "Serial")
+        self.assertEqual(json.loads(out.read_text())["launch"]["xx_asked"], ["UseSerialGC"])
 
 
 @unittest.skipUnless((LAB / "plain" / "bench-app.jar").exists(), "bench-app jars not built (python3 scripts/lab.py build ...)")
@@ -207,12 +187,9 @@ class BenchApp(unittest.TestCase):
 
     def check_common(self, f):
         self.assertEqual(f["manifest"]["Spring-Boot-Version"], "4.2.0")
-        labels = {k: {x["label"] for x in v} for k, v in f["library_families"].items()}
-        self.assertEqual(labels["data_access"], {"Spring JDBC (JdbcTemplate / JdbcClient)"})
-        self.assertEqual(labels["jdbc_driver"], {"PostgreSQL", "H2"})  # both: lab.py uses H2 when there is no Docker
-        self.assertEqual(labels["connection_pool"], {"HikariCP"})
-        self.assertEqual(labels["web_server"], {"Tomcat"})
-        self.assertEqual(labels["dev_tools"], set())
+        names = " ".join(f["libraries"]["jars"])
+        for lib in ("spring-jdbc-", "postgresql-", "h2-", "HikariCP-", "tomcat-embed-core-"):  # both drivers: see labdb.py
+            self.assertIn(lib, names)
 
     def test_plain_fat_jar(self):
         f = doctor.jar_facts(LAB / "plain" / "bench-app.jar")

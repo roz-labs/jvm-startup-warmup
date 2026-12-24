@@ -53,12 +53,6 @@ An agent that rewrites classes, as monitoring agents do, was not tried. JEP 483,
 | JFR started later with `jcmd <pid> JFR.start`, `-Xlog:class+load` and `-XX:+LogCompilation` left the cache in use. | Temurin 25.0.5.1, Linux | 2026-12-21 |
 | The first request took 127 ms with a cache trained by a start without requests and 50 ms with one trained under load. | bench-app, Zulu 25.0.5.1, Mac | 2026-12 |
 
-## Spring AOT (`process-aot`, `-Dspring.aot.enabled=true`)
-
-| What was seen | Where | Date |
-|---|---|---|
-| The documentation says: the classpath and the beans are fixed at build time, `@Profile` and profile-specific configuration have limitations, and properties that decide whether a bean is created (`@ConditionalOnProperty`, `.enabled`) are not supported at run time. | [Spring Boot 4.2.0 documentation](https://docs.spring.io/spring-boot/reference/packaging/aot.html) (the link leads to the current version) | 2026-12-24 |
-
 ## Measurements on bench-app
 
 Of one application and one machine each; whether another application behaves the same is open.
