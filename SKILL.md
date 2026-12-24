@@ -57,8 +57,9 @@ bring it up there.
    says what was seen on which version. Offer what could be tried, each with what it needs, costs, risks and would show.
    The developer chooses.
 4. **Experiment.** Today's state and the chosen option in the same session: plan, yes, summary.
-5. **Meaning.** What the result says about the hypothesis, what the option would need in production, what is still
-   unknown. Then back to 3, or stop.
+5. **Meaning.** Before you write, look: what does the application's own log say about the configuration it used, the
+   systems it talked to and its errors? Then say what the result says about the hypothesis, what the option would need
+   in production, what is still unknown. Then back to 3, or stop.
 
 ## Ask first
 
