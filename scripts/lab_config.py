@@ -25,6 +25,7 @@ MODES = {
     "aot-cache":    dict(jar="plain", layout="ext", cache="aot", train="refresh"),
     "aot-trained":  dict(jar="plain", layout="ext", cache="aot", train="load"),
     "spring-aot":   dict(jar="saot",  layout="fat", spring_aot=True),
+    "saot-appcds":  dict(jar="saot",  layout="ext", cache="cds", spring_aot=True),
     "saot-trained": dict(jar="saot",  layout="ext", cache="aot", train="load", spring_aot=True),
     "aot-provided": dict(jar="plain", layout="ext", cache="provided"),
 }

@@ -45,7 +45,7 @@ class Gate(unittest.TestCase):
         self.fake_jvm(CDS | OTHER)
         kept, missing = lab.supported_configs(self.configs, skip_unsupported=True)
         modes = {c.mode for c in kept}
-        self.assertEqual(modes, {"plain", "extracted", "appcds", "spring-aot"})
+        self.assertEqual(modes, {"plain", "extracted", "appcds", "spring-aot", "saot-appcds"})
         self.assertTrue(all(lab.C.MODES[lab.parse_config(n).mode].get("cache") in ("aot", "provided") for n in missing))
         self.assertIn("AOTCacheOutput", missing["aot-trained"])  # training flag counts, not only the launch flag
 

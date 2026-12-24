@@ -38,6 +38,7 @@ class Parts(unittest.TestCase):
         self.assertEqual(self.parts("aot-trained", train=10),
                          ["AOT cache, trained with 10 s of load, used with the extracted jar (libraries as separate files)"])
         self.assertEqual(len(self.parts("saot-trained")), 2)
+        self.assertEqual(len(self.parts("saot-appcds")), 2)
 
     def test_every_axis_that_is_not_default_is_described(self):
         base = len(self.parts("aot-trained"))
